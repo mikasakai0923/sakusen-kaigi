@@ -42,6 +42,9 @@ button{cursor:pointer}
 .panel{background:var(--paper);border-radius:14px;padding:18px;margin-top:16px}
 .panel h2{font-size:18px;margin-bottom:10px}
 .groupgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.classrow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.cbtn{flex:1 1 5em;border:2px solid var(--line);background:#fff;border-radius:10px;padding:10px 0;font-weight:700;font-size:18px}
+.cbtn[aria-pressed="true"]{background:var(--chalk-yellow);border-color:var(--ink)}
 .gbtn{border:2px solid var(--line);background:#fff;border-radius:10px;padding:10px 0;font-weight:700;font-size:18px}
 .gbtn[aria-pressed="true"]{background:var(--chalk-yellow);border-color:var(--ink)}
 .field{display:flex;flex-direction:column;gap:4px;margin-top:14px}
@@ -270,7 +273,7 @@ const SLOTS = [
 ];
 const CHECKS = {
   theme:    ['一言で言える', '広すぎない（発表時間で話せる）'],
-  question: ['疑問文になっている', '「はい」「いいえ」だけで終わらない', '調べたり考えたりすれば答えが出せそう', '発表時間で答えられる広さになっている'],
+  question: ['疑問文になっている', '人それぞれの好みや価値観で決まる問いではない', '確かめる方法がある（資料・データ・アンケートなど）', '大きすぎず、小さすぎない（発表時間でちょうど答えられる）', '準備できる期間と費用の中で調べられる'],
   title:    ['聞く人が内容を想像できる', '長すぎない（30字くらいまで）', '問いとつながっている'],
   outline:  ['序論に問いが入っている', '本論どうしの内容が重なっていない', '結論が問いへの答えになっている'],
 };
@@ -297,14 +300,14 @@ const stepIndex = (k) => STEPS.findIndex((s) => s.key === k);
 /* ---------- 状態 ---------- */
 const S = {
   view: 'login',
-  me: store.get('sakusen_me', null),          // {g, n, name, av}
-  cfg: { groups: 10, maxNo: 60, videoQ: '', videoO: '', note: 'Moodleの提出欄に貼り付けて提出してください。' },
+  me: store.get('sakusen_me', null),          // {c, g, n, name, av}
+  cfg: { classes: ['木3', '木4', '金3'], groups: 10, maxNo: 60, videoQ: '', videoO: '', note: 'Moodleの提出欄に貼り付けて提出してください。' },
   cfgLoaded: false,
   rows: [], pending: [], since: 1, epoch: null, online: [], offset: 0,
   net: LOCAL ? 'local' : 'ok', fails: 0, loaded: false,
   stepView: null, scrollToStep: false, reentry: false,
   drafts: {}, editIdea: {}, editSlot: {}, modal: null, menuOpen: false,
-  login: { g: null, n: '', err: '' },
+  login: { c: null, g: null, n: '', err: '' },
   avDraft: [0, 0, 0, 0, 0], nameDraft: '',
   bubbles: {}, hops: {}, toastText: '', toastUntil: 0, copyText: '',
 };
@@ -460,11 +463,15 @@ async function post(payload) {
   } finally { clearTimeout(t); }
 }
 
+function applyCfg(c) {
+  Object.assign(S.cfg, c);
+  if (!Array.isArray(S.cfg.classes) || !S.cfg.classes.length) S.cfg.classes = ['木3', '木4', '金3'];
+}
 async function loadCfg() {
   if (LOCAL) { S.cfgLoaded = true; return; }
   try {
     const j = await post({ a: 'cfg' });
-    if (j.cfg) S.cfg = Object.assign(S.cfg, j.cfg);
+    if (j.cfg) applyCfg(j.cfg);
     S.cfgLoaded = true;
     render();
   } catch (e) { /* 既定値のまま進む */ }
@@ -483,10 +490,10 @@ async function sync() {
   clearTimeout(pollTimer);
   const sending = S.pending.slice(0, 25);
   try {
-    const j = await post({ a: 'sync', g: S.me.g, n: S.me.n, since: S.since, epoch: S.epoch, needCfg: !S.cfgLoaded,
+    const j = await post({ a: 'sync', c: S.me.c, g: S.me.g, n: S.me.n, since: S.since, epoch: S.epoch, needCfg: !S.cfgLoaded,
       rows: sending.map((r) => ({ cid: r.cid, step: r.step, kind: r.kind, target: r.target, text: r.text })) });
     S.offset = j.now - Date.now();
-    if (j.cfg) { S.cfg = Object.assign(S.cfg, j.cfg); S.cfgLoaded = true; }
+    if (j.cfg) { applyCfg(j.cfg); S.cfgLoaded = true; }
     if ((S.epoch && j.epoch !== S.epoch) || j.reset) {
       // 先生が記録を消した：最初から入りなおす
       S.rows = []; S.pending = []; S.since = 1; S.epoch = j.epoch; S.loaded = false;
@@ -538,11 +545,11 @@ function applyServerRows(list) {
 
 /** 自分の書き込み：すぐ画面に反映し、裏で送る */
 function act(step, kind, target, text) {
-  const r = { cid: uid(), ts: now(), g: S.me.g, n: S.me.n, step, kind, target: String(target == null ? '' : target), text: String(text == null ? '' : text) };
+  const r = { cid: uid(), ts: now(), c: S.me.c, g: S.me.g, n: S.me.n, step, kind, target: String(target == null ? '' : target), text: String(text == null ? '' : text) };
   if (LOCAL) {
     r.id = (S.rows.length ? S.rows[S.rows.length - 1].id : 1) + 1;
     S.rows.push(r);
-    store.set('sakusen_rows_' + S.me.g, S.rows);
+    store.set(rowsKey(S.me), S.rows);
   } else {
     S.pending.push(r);
     store.set('sakusen_pending', S.pending);
@@ -625,7 +632,7 @@ function paint() {
     app.dataset.view = S.view;
     app.innerHTML = S.view === 'room' ? roomShell() : '<div class="entry" id="entry"></div>';
   }
-  if (S.view === 'login') region('entry', ['login', S.login, S.cfg.groups, S.cfg.maxNo], loginHTML);
+  if (S.view === 'login') region('entry', ['login', S.login, S.cfg.classes, S.cfg.groups, S.cfg.maxNo], loginHTML);
   else if (S.view === 'avatar') region('entry', ['avatar', S.avDraft], avatarHTML);
   else paintRoom();
 }
@@ -635,16 +642,19 @@ function loginHTML() {
   const L = S.login;
   let grid = '';
   for (let i = 1; i <= S.cfg.groups; i++) grid += `<button class="gbtn" data-act="pick-group" data-g="${i}" aria-pressed="${L.g === i}">${i}</button>`;
+  const classes = S.cfg.classes.map((c) => `<button class="cbtn" data-act="pick-class" data-c="${esc(c)}" aria-pressed="${L.c === c}">${esc(c)}</button>`).join('');
   return `
   <div class="signboard">
     <h1>${APP_NAME}</h1>
     <p>グループで、発表のテーマ・問い・仮タイトル・アウトラインを決めます。話し合いは、この画面の中で文字で行います。</p>
   </div>
   <div class="panel">
-    <h2>自分のグループ番号</h2>
+    <h2>クラス</h2>
+    <div class="classrow">${classes}</div>
+    <h2>グループ番号</h2>
     <div class="groupgrid">${grid}</div>
     <div class="field">
-      <label for="in-no">出席番号</label>
+      <label for="in-no">クラス内番号</label>
       <input id="in-no" type="number" inputmode="numeric" min="1" max="${S.cfg.maxNo}" data-draft="login_n" placeholder="例：12">
     </div>
     <p class="err" role="alert">${esc(L.err)}</p>
@@ -671,7 +681,7 @@ function avatarHTML() {
       <div class="preview">
         <div class="stage">${avatarSVG(code, 120)}</div>
         <div><button class="btn sub small" data-act="av-random">おまかせで作る</button>
-          <p class="hint">グループ${S.login.g}・番号${S.login.n}</p></div>
+          <p class="hint">${esc(S.login.c)}・グループ${S.login.g}・番号${S.login.n}</p></div>
       </div>
       <div class="parts">${rows}</div>
       <div class="field">
@@ -723,12 +733,12 @@ function paintRoom() {
   const k = S.stepView;
 
   region('topwho', [me, S.menuOpen], () => `
-    ${avatarSVG(me.av, 30)}<span><span class="who-g">グループ${me.g}・</span>番号${me.n}</span>
+    ${avatarSVG(me.av, 30)}<span><span class="who-g">${esc(me.c)}・グループ${me.g}・</span>番号${me.n}</span>
     <details class="menu" ${S.menuOpen ? 'open' : ''}>
       <summary data-act="menu">メニュー</summary>
       <div class="pop">
         <button data-act="edit-avatar">キャラクターを作りなおす</button>
-        <button data-act="change-group">グループ・番号を選びなおす</button>
+        <button data-act="change-group">クラス・グループ・番号を選びなおす</button>
       </div>
     </details>`);
 
@@ -737,12 +747,12 @@ function paintRoom() {
     : S.net === 'offline' ? '<p class="banner bad">いま通信できていません。書いた内容はこの端末に残っていて、つながったら自動で送ります。そのまま続けてかまいません。</p>' : '');
 
   // 黒板
-  region('board', [me.g, act0, M.decisions.theme, M.decisions.question, M.decisions.title], () => {
+  region('board', [me.c, me.g, act0, M.decisions.theme, M.decisions.question, M.decisions.title], () => {
     const ph = (parts) => parts.map((x) => `<span>${x}</span>`).join('');
     const nowLine = act0 === 'finish' ? ph(['まとめて', '提出しましょう']) : act0 === 'outline' ? ph(['いまは', '「アウトライン」を', '作る時間']) : ph(['いまは', `「${stepOf(act0).label}」を`, '決める時間']);
     const item = (key) => { const d = M.decisions[key]; return `<dt>${stepOf(key).label}</dt><dd class="${d ? 'set' : ''}">${d ? esc(d.text) : ''}</dd>`; };
     return `<div class="board">
-      <p class="board-group">グループ${me.g}の作戦会議</p>
+      <p class="board-group">${esc(me.c)} グループ${me.g}の作戦会議</p>
       <h1 class="board-now">${nowLine}</h1>
       <dl class="board-items">${item('theme')}${item('question')}${item('title')}</dl>
       <p class="board-timer" id="timer"></p>
@@ -848,12 +858,18 @@ function guideHTML(k) {
       <ul class="ex"><li><span class="ng">広すぎる</span>　環境問題　→　<span class="good">しぼった</span>　学食の食べ残し</li><li><span class="ng">広すぎる</span>　SNS　→　<span class="good">しぼった</span>　大学生のSNSとの付き合い方</li></ul>`,
     question: `
       <p>テーマを「問い」に変えます。問いは、発表で明らかにしたいことを疑問文にしたものです。</p>
-      <ul class="ex"><li>テーマ＝何について話すか　（例）学食の食べ残し</li><li>問い＝何を明らかにしたいか　（例）どうすれば学食の食べ残しを減らせるか</li></ul>
-      <h3>問いの型</h3>
-      <div class="types"><span><b>なぜ〜のか</b>理由をさぐる</span><span><b>どうすれば〜できるか</b>方法を考える</span><span><b>AとBはどうちがうか</b>くらべる</span><span><b>〜は本当か</b>たしかめる</span></div>
-      <h3>よくない例と、よい例</h3>
-      <ul class="ex"><li><span class="ng">×</span>　食べ残しについて　…疑問文になっていない</li><li><span class="ng">×</span>　食べ残しはよくないか　…「はい」で終わってしまう</li><li><span class="good">○</span>　なぜ学食では食べ残しが出るのか</li><li><span class="good">○</span>　どうすれば学食の食べ残しを減らせるか</li></ul>
-      ${videoHTML(S.cfg.videoQ)}`,
+      ${videoHTML(S.cfg.videoQ)}
+      <h3>プレゼンにならない問い</h3>
+      <ul class="ex">
+        <li><span class="ng">×</span>　国際結婚のほうがよいか　…人それぞれで決めてよいこと</li>
+        <li><span class="ng">×</span>　光源氏の血液型は何型か　…確かめる方法がない</li>
+        <li><span class="ng">×</span>　どうすれば世界は平和になるか　…大きすぎる</li>
+        <li><span class="ng">×</span>　日本でいちばん高い山は何か　…小さすぎる（一言で終わる）</li>
+        <li><span class="ng">×</span>　毎日1時間の読書を3年続けると成績は上がるか　…期間や費用が足りない</li>
+      </ul>
+      <h3>よい問いにするコツ</h3>
+      <ol><li>対象・場所・時期をしぼる</li><li>「なぜ」「どうすれば」「どうちがうか」の形にする</li><li>何を調べれば答えられるかを言えるようにする</li></ol>
+      <ul class="ex"><li><span class="good">○</span>　なぜ学食では食べ残しが出るのか</li><li><span class="good">○</span>　どうすれば学食の食べ残しを減らせるか</li></ul>`,
     title: `
       <p>発表の看板になる仮タイトルをつけます。あとで変えてかまいません。</p>
       <h3>タイトルの型</h3>
@@ -861,9 +877,9 @@ function guideHTML(k) {
     outline: `
       <p>発表の骨組みを作ります。くわしい中身は、このあと調べながら作っていきます。</p>
       <ul class="ex"><li><b>序論</b>　テーマの背景と問い（なぜこの問いを考えるのか）</li><li><b>本論</b>　問いに答えるための材料を1つずつ（調べること、根拠にしたいこと）</li><li><b>結論</b>　問いへの答え（いまは予想でかまいません）</li></ul>
+      ${videoHTML(S.cfg.videoO)}
       <h3>やること</h3>
-      <ol><li>担当する枠を選ぶ</li><li>自分の枠に1〜2文で書く</li><li>ほかの人の枠を読んで、「ひとこと」で感想や提案を送る</li><li>進行役が確定する</li></ol>
-      ${videoHTML(S.cfg.videoO)}`,
+      <ol><li>担当する枠を選ぶ</li><li>自分の枠に1〜2文で書く</li><li>ほかの人の枠を読んで、「ひとこと」で感想や提案を送る</li><li>進行役が確定する</li></ol>`,
     finish: `
       <p>今日決めたことのまとめです。自分のはたらきを一言書いて、提出用の文章を作ります。</p>
       <p>${esc(S.cfg.note)}</p>`,
@@ -974,7 +990,7 @@ function summaryText(M) {
   }).join('\n');
   return [
     `【${APP_NAME} まとめ】`,
-    `グループ：${me.g}　提出者：${me.n}番（${me.name}）`,
+    `クラス：${me.c}　グループ：${me.g}　提出者：${me.n}番（${me.name}）`,
     `メンバー：${mem}`,
     '', '■テーマ', d('theme'),
     '', '■問い', d('question'),
@@ -1041,7 +1057,7 @@ function modalHTML(M) {
       ${checksHTML(CHECKS.outline, m.checks)}
       <div class="rowend"><button class="btn sub" data-act="modal-close">もどる</button><button class="btn" id="modal-ok" data-act="finalize-confirm" disabled>この骨組みで確定する</button></div>`;
   } else if (m.type === 'leave') {
-    inner = `<h3>グループ・番号を選びなおす</h3><p>いまのグループの席から外れて、最初の画面にもどります。これまでに書いた案や発言は残ります。</p>
+    inner = `<h3>クラス・グループ・番号を選びなおす</h3><p>いまのグループの席から外れて、最初の画面にもどります。これまでに書いた案や発言は残ります。</p>
       <div class="rowend"><button class="btn sub" data-act="modal-close">もどる</button><button class="btn" data-act="leave-confirm">席を外れて選びなおす</button></div>`;
   }
   return `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true">${inner}</div></div>`;
@@ -1057,11 +1073,13 @@ function syncModalOk() {
    操作
    ============================================================ */
 const A = {
+  'pick-class'(el) { S.login.c = el.dataset.c; S.login.err = ''; },
   'pick-group'(el) { S.login.g = Number(el.dataset.g); S.login.err = ''; },
   'login-next'() {
     const n = parseInt(S.drafts.login_n, 10);
+    if (!S.login.c || !S.cfg.classes.includes(S.login.c)) { S.login.err = 'クラスを選んでください。'; return; }
     if (!S.login.g) { S.login.err = 'グループ番号を選んでください。'; return; }
-    if (!(n >= 1 && n <= S.cfg.maxNo)) { S.login.err = `出席番号を1〜${S.cfg.maxNo}の数字で入れてください。`; return; }
+    if (!(n >= 1 && n <= S.cfg.maxNo)) { S.login.err = `クラス内番号を1〜${S.cfg.maxNo}の数字で入れてください。`; return; }
     S.login.n = n; S.login.err = '';
     if (S.me && S.me.av) { S.avDraft = avParse(S.me.av); S.drafts.name = S.me.name; } else S.avDraft = avRandom();
     S.view = 'avatar';
@@ -1072,17 +1090,17 @@ const A = {
   'av-done'() {
     const name = String(S.drafts.name || '').trim().slice(0, 8);
     if (!name) { const e = $('av-err'); if (e) e.textContent = 'ニックネームを入れてください。'; return; }
-    enterRoom({ g: S.login.g, n: S.login.n, name, av: avCode(S.avDraft) });
+    enterRoom({ c: S.login.c, g: S.login.g, n: S.login.n, name, av: avCode(S.avDraft) });
   },
   'menu'(el, ev) { ev.preventDefault(); S.menuOpen = !S.menuOpen; },
-  'edit-avatar'() { S.menuOpen = false; S.login.g = S.me.g; S.login.n = S.me.n; S.avDraft = avParse(S.me.av); S.drafts.name = S.me.name; S.reentry = true; leaveRoomView(); S.view = 'avatar'; },
+  'edit-avatar'() { S.menuOpen = false; S.login.c = S.me.c; S.login.g = S.me.g; S.login.n = S.me.n; S.avDraft = avParse(S.me.av); S.drafts.name = S.me.name; S.reentry = true; leaveRoomView(); S.view = 'avatar'; },
   'change-group'() { S.menuOpen = false; S.modal = { type: 'leave' }; },
   async 'leave-confirm'() {
     S.modal = null;
     act('room', 'leave', '', '');
     if (!LOCAL) { try { await flush(); } catch (e) { /* 送れなくても進む */ } }
     store.del('sakusen_me'); store.set('sakusen_pending', []); S.pending = [];
-    S.login = { g: null, n: '', err: '' }; S.drafts = {}; S.me = null;
+    S.login = { c: null, g: null, n: '', err: '' }; S.drafts = {}; S.me = null;
     leaveRoomView(); S.view = 'login';
   },
   'goto-step'(el) { const M = derive(); if (canView(M, el.dataset.step)) { S.stepView = el.dataset.step; S.scrollToStep = true; } },
@@ -1156,14 +1174,15 @@ function sendChat(text) {
   if (text === S.drafts.chat) { S.drafts.chat = ''; const inp = $('chat-in'); if (inp) inp.value = ''; }
 }
 
+const rowsKey = (me) => 'sakusen_rows_' + me.c + '_' + me.g;
 function enterRoom(me) {
-  const changed = !S.me || S.me.g !== me.g || S.me.n !== me.n;
+  const changed = !S.me || S.me.c !== me.c || S.me.g !== me.g || S.me.n !== me.n;
   S.me = me;
   store.set('sakusen_me', me);
   if (changed || !S.reentry) {
-    S.rows = LOCAL ? store.get('sakusen_rows_' + me.g, []) : [];
+    S.rows = LOCAL ? store.get(rowsKey(me), []) : [];
     S.since = 1; S.loaded = LOCAL; S.stepView = null;
-    S.pending = LOCAL ? [] : store.get('sakusen_pending', []).filter((r) => r.n === me.n && r.g === me.g);
+    S.pending = LOCAL ? [] : store.get('sakusen_pending', []).filter((r) => r.n === me.n && r.g === me.g && r.c === me.c);
   }
   S.reentry = false;
   S.view = 'room';
@@ -1220,7 +1239,7 @@ const DEMO_IDEAS = {
 };
 function demoRow(n, step, kind, target, text) {
   const r = { cid: uid(), id: S.rows[S.rows.length - 1].id + 1, ts: now(), n, step, kind, target: String(target || ''), text: String(text || '') };
-  S.rows.push(r); store.set('sakusen_rows_' + S.me.g, S.rows); effects(r); render();
+  S.rows.push(r); store.set(rowsKey(S.me), S.rows); effects(r); render();
 }
 function demoSeed() {
   const M = derive();
@@ -1243,7 +1262,7 @@ function demoReact(r) {
 
 /* ---------- はじまり ---------- */
 (function start() {
-  if (S.me && S.me.g && S.me.n && S.me.name) { S.reentry = false; enterRoom(S.me); }
+  if (S.me && S.me.c && S.me.g && S.me.n && S.me.name) { S.reentry = false; enterRoom(S.me); } else S.me = null;
   render();
   loadCfg();
 })();
